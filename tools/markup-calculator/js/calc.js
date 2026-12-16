@@ -23,14 +23,13 @@
       return invalid(`${label}は小数点以下2桁までで入力してください`);
     }
 
-    const [integerPart] = text.split('.');
+    const [integerPart, fraction = ''] = text.split('.');
     if (integerPart.length > MAX_INTEGER_DIGITS) {
       return invalid(`${label}の整数部は${MAX_INTEGER_DIGITS}桁以内にしてください`);
     }
 
-    const number = Number(text);
-    if (!Number.isFinite(number)) return invalid(`${label}を確認してください`);
-    return { status: 'valid', number };
+    const hundredths = BigInt(integerPart + fraction.padEnd(MAX_DECIMAL_DIGITS, '0'));
+    return { status: 'valid', hundredths };
   }
 
   function calculate(costValue, rateValue) {
@@ -46,22 +45,27 @@
       return costResult.status !== 'valid' ? costResult : rateResult;
     }
 
-    const cost = costResult.number;
-    const ratePercent = rateResult.number;
+    const cost = Number(costResult.hundredths) / 100;
+    const ratePercent = Number(rateResult.hundredths) / 100;
     if (cost <= 0) return invalid('仕入値は0円より大きい数値にしてください');
     if (ratePercent < 0 || ratePercent >= 100) return invalid('値入率は0%以上100%未満にしてください');
 
-    const rate = ratePercent / 100;
-    const rawPrice = cost / (1 - rate);
-    const sellingPrice = Math.ceil(rawPrice);
+    // 0.01円、0.01%単位の整数から商と余りを求め、割り切れる価格に1円足さない。
+    const numerator = costResult.hundredths * 100n;
+    const denominator = 10000n - rateResult.hundredths;
+    const whole = numerator / denominator;
+    const remainder = numerator % denominator;
+    const rounded = remainder !== 0n;
+    const sellingPrice = Number(rounded ? whole + 1n : whole);
     if (!Number.isSafeInteger(sellingPrice)) return invalid('計算結果が大きすぎます');
 
     return {
       status: 'valid',
       cost,
-      rate,
+      rate: ratePercent / 100,
       ratePercent,
-      rawPrice,
+      rawPrice: Number(whole) + Number(remainder) / Number(denominator),
+      rounded,
       sellingPrice,
       actualRate: (sellingPrice - cost) / sellingPrice
     };

@@ -430,31 +430,28 @@
     state.views.set(sheet.id,{x:anchorX-rx*newWidth,y:anchorY-ry*newHeight,width:newWidth,height:newHeight});renderSvg();
   }
 
-  function screenToSheet(clientX,clientY,view=getView(activeSheet())){
-    const rect=dom.cutSvg.getBoundingClientRect();
-    return {x:view.x+(clientX-rect.left)/Math.max(1,rect.width)*view.width,y:view.y+(clientY-rect.top)/Math.max(1,rect.height)*view.height};
+  function screenToSheet(clientX,clientY){
+    const matrix=dom.cutSvg.getScreenCTM();
+    return matrix?new DOMPoint(clientX,clientY).matrixTransform(matrix.inverse()):null;
   }
 
   function startDragCut(pointerId,cutId,event){
     const sheet=activeSheet();const cut=state.currentLayout.cuts.find(item=>item.cutId===cutId);if(!sheet||!cut)return;
-    state.interaction.drag={pointerId,cutId,cut,baseRoot:M.clone(sheet.root),historyPushed:false,changed:false};
+    const origin=screenToSheet(event.clientX,event.clientY);if(!origin)return;
+    state.interaction.drag={pointerId,cutId,cut,origin,baseRoot:M.clone(sheet.root),historyPushed:false,changed:false};
     state.selectedCutId=cutId;state.selectedPieceId='';
     dom.cutSvg.setPointerCapture?.(pointerId);event.preventDefault();
   }
 
   function updateDrag(event){
     const drag=state.interaction.drag,sheet=activeSheet();if(!drag||drag.pointerId!==event.pointerId||!sheet)return;
-    const point=screenToSheet(event.clientX,event.clientY);
-    const cut=drag.cut,kerf=Number(cut.kerf)||0;
-    let offset;
-    if(cut.axis==='x'){
-      const start=point.x-kerf/2;
-      offset=cut.from==='left'?start-cut.parentX:cut.parentX+cut.parentWidth-(start+kerf);
-    }else{
-      const start=point.y-kerf/2;
-      offset=cut.from==='top'?start-cut.parentY:cut.parentY+cut.parentHeight-(start+kerf);
-    }
-    offset=Math.round(offset);
+    const point=screenToSheet(event.clientX,event.clientY);if(!point)return;
+    // 線の中心から外れた位置をつかんでも、移動量だけを元の寸法に加える。
+    const {cut,origin}=drag;
+    const delta=point[cut.axis]-origin[cut.axis];
+    const direction=cut.from==='left'||cut.from==='top'?1:-1;
+    const offset=cut.offset+Math.round(direction*delta);
+    if(!drag.changed&&offset===cut.offset)return;
     const result=M.updateCut(drag.baseRoot,drag.cutId,{offset});
     const check=M.validateTree(result.root,sheet.width,sheet.height,5);
     if(!result.ok||!check.ok)return;

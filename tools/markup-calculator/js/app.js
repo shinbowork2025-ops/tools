@@ -41,8 +41,7 @@
     resultPanel.dataset.state = 'valid';
     resultAmount.textContent = integerFormatter.format(result.sellingPrice);
     inputSummary.textContent = `仕入 ${numberFormatter.format(result.cost)}円 / 値入率 ${numberFormatter.format(result.ratePercent)}%`;
-    const rounded = result.sellingPrice !== result.rawPrice;
-    resultDetail.textContent = rounded
+    resultDetail.textContent = result.rounded
       ? `計算値 ${numberFormatter.format(result.rawPrice)}円を切り上げ（実際の値入率 ${rateFormatter.format(result.actualRate * 100)}%）`
       : `端数なし（実際の値入率 ${rateFormatter.format(result.actualRate * 100)}%）`;
   }

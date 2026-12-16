@@ -135,11 +135,11 @@ function activateFullData(metadata){
 let directProductMatches=[];
 
 /*
-  同等品候補は、同じ作物・対象について、農薬の種類と適用条件が全て一致する別登録だけを結ぶ。
+  同等品候補は、作物名の括弧内の条件も含め、対象・農薬の種類・適用条件が全て一致する別登録だけを結ぶ。
   現データには製剤中の含有濃度列がないため、「種類だけが同じ」製品は対象にしない。
 */
 function equivalentSignature(r){
-  return JSON.stringify([r[2],baseCrop(r[5]),r[6],r[7],r[8],r[9],r[10],r[11],r[12],r[13]]);
+  return JSON.stringify([r[2],r[5],r[6],r[7],r[8],r[9],r[10],r[11],r[12],r[13]]);
 }
 const equivalentRowsBySignature=new Map();
 function indexEquivalentRow(r){

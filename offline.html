@@ -12,8 +12,14 @@
 <body>
   <main class="card">
     <h1>この画面はまだ保存されていません</h1>
-    <p>通信できる状態で一度ツールを開くか、トップ画面の「オフライン用データを保存」を実行してください。</p>
-    <a href="./">ツール一覧へ戻る</a>
+    <p>通信できる状態で、ツール一覧から使いたいツールの「オフライン保存」を押してください。</p>
+    <a id="homeLink" href="./">ツール一覧へ戻る</a>
   </main>
+  <script>
+    // 代替画面のURLは未保存のツールのままなので、登録スコープを起点に戻る。
+    navigator.serviceWorker?.ready.then(registration => {
+      document.getElementById('homeLink').href = registration.scope;
+    });
+  </script>
 </body>
 </html>
