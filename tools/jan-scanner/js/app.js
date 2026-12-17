@@ -44,6 +44,10 @@
     minAspectRatio: 1.5
   });
 
+  let savedSnapshot = null;
+  let migrating = false;
+  const pendingMemos = new Map();
+  let memoTimer = null;
   let state = loadState();
   let stream = null;
   let detector = null;
@@ -65,21 +69,95 @@
     let saved = null;
     let legacyItems = [];
     try {
-      saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+      savedSnapshot = localStorage.getItem(STORAGE_KEY);
+      saved = JSON.parse(savedSnapshot || 'null');
     } catch {}
+    migrating = false;
     if (!saved) {
       try {
-        const parsed = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || '[]');
-        legacyItems = Array.isArray(parsed) ? parsed : [];
+        const parsed = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || 'null');
+        if (Array.isArray(parsed)) {
+          migrating = true;
+          legacyItems = parsed;
+        }
       } catch {}
     }
     return JanListStore.normalizeState(saved, legacyItems);
   }
 
-  function saveState() {
+  function reportConflict() {
+    statusEl.textContent = '別の画面で変更されました。最新のリストを確認し、もう一度操作してください。';
+    showToast('別の画面の変更を優先しました');
+  }
+
+  // storageイベントが届く前でも、保存直前には必ず最新版を確認する。
+  function refreshState() {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      localStorage.removeItem(LEGACY_STORAGE_KEY);
+      if (localStorage.getItem(STORAGE_KEY) === savedSnapshot) return false;
+    } catch {
+      return false;
+    }
+    const selected = state.activeListId;
+    state = loadState();
+    if (state.lists.some(list => list.id === selected)) {
+      state.activeListId = selected;
+    } else if (scanning) {
+      stopCamera({ statusMessage: '登録先のリストが削除されたためスキャンを終了しました。' });
+    }
+
+    // 他の項目への変更と入力中のメモを両方残す。同じ項目の競合時は保存済みの値を優先する。
+    for (const [id, draft] of pendingMemos) {
+      const item = activeList().items.find(entry => entry.id === id);
+      if (item && item.memo === draft.original) {
+        item.memo = draft.value;
+      } else {
+        pendingMemos.delete(id);
+        reportConflict();
+      }
+    }
+    const focused = document.activeElement;
+    render();
+    if (focused?.classList.contains('memo-input')) {
+      const input = document.getElementById(focused.id);
+      if (input && input.value === focused.value) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+      }
+    }
+    return true;
+  }
+
+  // 対応ブラウザでは複数タブの読み取りから保存までを直列化する。
+  function edit(action, allowRefresh = false) {
+    const snapshot = savedSnapshot;
+    const selected = state.activeListId;
+    const run = () => {
+      refreshState();
+      if (snapshot !== savedSnapshot && (!allowRefresh || selected !== state.activeListId)) {
+        reportConflict();
+        return;
+      }
+      action();
+    };
+    if (navigator.locks) return navigator.locks.request(STORAGE_KEY, run);
+    run();
+  }
+
+  function saveState() {
+    if (refreshState()) {
+      reportConflict();
+      return false;
+    }
+    clearTimeout(memoTimer);
+    try {
+      const snapshot = JSON.stringify(state);
+      localStorage.setItem(STORAGE_KEY, snapshot);
+      savedSnapshot = snapshot;
+      pendingMemos.clear();
+      if (migrating) {
+        localStorage.removeItem(LEGACY_STORAGE_KEY);
+        migrating = false;
+      }
       return true;
     } catch {
       statusEl.textContent = '端末内へ保存できません。この画面を閉じると変更は消去されます。';
@@ -87,9 +165,25 @@
     }
   }
 
-  function scheduleSave() {
-    clearTimeout(scheduleSave.timer);
-    scheduleSave.timer = setTimeout(saveState, 250);
+  function saveAndRender(message) {
+    const saved = saveState();
+    render();
+    if (saved && message) showToast(message);
+    return saved;
+  }
+
+  function flushMemos() {
+    if (!pendingMemos.size) return;
+    refreshState();
+    if (pendingMemos.size) saveState();
+  }
+
+  function scheduleSave(item, value) {
+    const original = pendingMemos.get(item.id)?.original ?? item.memo;
+    pendingMemos.set(item.id, { original, value });
+    item.memo = value;
+    clearTimeout(memoTimer);
+    memoTimer = setTimeout(() => edit(flushMemos, true), 250);
   }
 
   function activeList() {
@@ -131,10 +225,8 @@
       if (source === 'manual') showToast('JANは8桁または13桁です');
       return { ok: false, reason: 'length', jan };
     }
-    if (!validateCheckDigit(jan)) {
-      if (source === 'camera') return { ok: false, reason: 'check-digit', jan };
-      const accepted = confirm('チェックデジットが一致しません。それでも追加しますか？');
-      if (!accepted) return { ok: false, reason: 'check-digit', jan };
+    if (source === 'camera' && !validateCheckDigit(jan)) {
+      return { ok: false, reason: 'check-digit', jan };
     }
 
     const list = activeList();
@@ -149,9 +241,7 @@
       addedAt: new Date().toISOString(),
       memo: ''
     });
-    saveState();
-    render();
-    showToast(`${list.name}へ追加しました`);
+    if (!saveAndRender(`${list.name}へ追加しました`)) return { ok: false, reason: 'save', jan };
     if (navigator.vibrate) navigator.vibrate([100, 40, 100]);
     return { ok: true, reason: 'added', jan };
   }
@@ -161,8 +251,7 @@
     const index = list.items.findIndex(item => item.id === itemId);
     if (index < 0) return;
     list.items.splice(index, 1);
-    saveState();
-    render();
+    saveAndRender();
   }
 
   function formatDate(iso) {
@@ -191,12 +280,13 @@
   function renameActiveList(list) {
     const nextName = prompt('リスト名を入力してください（24文字まで）', list.name);
     if (nextName === null) return;
-    if (!JanListStore.renameList(state, list.id, nextName)) {
-      showToast('リスト名を入力してください');
-      return;
-    }
-    saveState();
-    render();
+    edit(() => {
+      if (!JanListStore.renameList(state, list.id, nextName)) {
+        showToast('リスト名を入力してください');
+        return;
+      }
+      saveAndRender();
+    });
   }
 
   function switchList(listId) {
@@ -205,9 +295,10 @@
       if (list) renameActiveList(list);
       return;
     }
-    state.activeListId = listId;
-    saveState();
-    render();
+    edit(() => {
+      state.activeListId = listId;
+      saveAndRender();
+    });
   }
 
   function deleteList(list) {
@@ -217,10 +308,10 @@
     }
     const description = list.items.length ? `「${list.name}」と登録${list.items.length}件を削除しますか？` : `「${list.name}」を削除しますか？`;
     if (!confirm(description)) return;
-    JanListStore.deleteList(state, list.id);
-    saveState();
-    render();
-    showToast('リストを削除しました');
+    edit(() => {
+      JanListStore.deleteList(state, list.id);
+      saveAndRender('リストを削除しました');
+    });
   }
 
   function renderTabs() {
@@ -301,7 +392,7 @@
       deleteButton.type = 'button';
       deleteButton.textContent = '削除';
       deleteButton.className = 'danger';
-      deleteButton.addEventListener('click', () => deleteItem(item.id));
+      deleteButton.addEventListener('click', () => edit(() => deleteItem(item.id)));
       actions.append(copyButton, deleteButton);
       top.append(titleBox, actions);
 
@@ -325,8 +416,7 @@
       memoInput.maxLength = 500;
       memoInput.value = item.memo || '';
       memoInput.addEventListener('input', () => {
-        item.memo = memoInput.value;
-        scheduleSave();
+        scheduleSave(item, memoInput.value);
       });
       memoWrap.append(memoLabel, memoInput);
       content.append(barcodeWrap, memoWrap);
@@ -502,13 +592,18 @@
       return;
     }
 
-    const addResult = addJan(jan, { source: 'camera' });
     consensus.reset();
-    if (addResult.ok || addResult.reason === 'duplicate') {
-      finishConfirmedScan(jan, addResult);
-    } else {
-      setScanFeedback('読取結果を破棄しました。位置を調整して再度読み取ってください。');
-    }
+    edit(() => {
+      if (!scanning) return;
+      const addResult = addJan(jan, { source: 'camera' });
+      if (addResult.ok || addResult.reason === 'duplicate') {
+        finishConfirmedScan(jan, addResult);
+      } else if (addResult.reason === 'save') {
+        stopCamera({ statusMessage: statusEl.textContent });
+      } else {
+        setScanFeedback('読取結果を破棄しました。位置を調整して再度読み取ってください。');
+      }
+    }, true);
   }
 
   async function scanLoop() {
@@ -553,9 +648,15 @@
   torchBtn.addEventListener('click', toggleTorch);
 
   addBtn.addEventListener('click', () => {
-    const result = addJan(manualInput.value, { source: 'manual' });
-    if (result.ok) manualInput.value = '';
-    manualInput.focus();
+    const value = manualInput.value;
+    const jan = normalizeJan(value);
+    if (isValidJanLength(jan) && !validateCheckDigit(jan)
+      && !confirm('チェックデジットが一致しません。それでも追加しますか？')) return;
+    edit(() => {
+      const result = addJan(value, { source: 'manual' });
+      if (result.ok && manualInput.value === value) manualInput.value = '';
+      manualInput.focus();
+    }, true);
   });
   manualInput.addEventListener('keydown', event => {
     if (event.key === 'Enter') addBtn.click();
@@ -570,28 +671,30 @@
     const list = activeList();
     if (!list.items.length) return;
     if (!confirm(`「${list.name}」の登録をすべて削除しますか？`)) return;
-    list.items = [];
-    saveState();
-    render();
-    showToast('リストを空にしました');
+    edit(() => {
+      list.items = [];
+      saveAndRender('リストを空にしました');
+    });
   });
 
-  addListBtn.addEventListener('click', () => {
+  addListBtn.addEventListener('click', () => edit(() => {
     const list = JanListStore.addList(state);
     if (!list) {
       showToast('リストは最大6個です');
       return;
     }
-    saveState();
-    render();
-    showToast(`${list.name}を作成しました`);
-  });
+    saveAndRender(`${list.name}を作成しました`);
+  }));
 
-  window.addEventListener('beforeunload', () => {
-    saveState();
-    stopCamera();
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY || event.key === null) refreshState();
   });
+  window.addEventListener('pagehide', () => {
+    flushMemos();
+    if (scanning || stream) stopCamera();
+  });
+  window.addEventListener('pageshow', refreshState);
 
-  saveState();
+  if (migrating) edit(saveState);
   render();
 })();

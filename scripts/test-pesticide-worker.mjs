@@ -47,4 +47,22 @@ messageHandler({ data: { id: 2, type: 'CROP', name: cropName } });
 const cropResult = posted.shift();
 assert(cropResult.id === 2 && cropResult.rows.length === cropCount, '作物検索が該当行だけを返す');
 
+// 作物検索では同じグループでも、同等品判定には括弧内の条件まで含める。
+function sampleRow(id, crop) {
+  return [id, '用途', '種類', `商品${id}`, '登録者', crop, '対象', '', '', '', '', '', '', ''];
+}
+const samples = [
+  sampleRow('1', '作物(品種Aを除く)'),
+  sampleRow('2', '作物(品種Aを除く)'),
+  sampleRow('3', '作物(品種Bを除く)'),
+  sampleRow('4', '作物')
+];
+vm.runInNewContext(workerSource, { self: context, DATA: samples, importScripts() {} }, { filename: workerPath });
+const sampleReady = posted.shift();
+assert(sampleReady.cropCounts.length === 1 && sampleReady.cropCounts[0][1] === samples.length, '作物検索では括弧内の条件をまとめる');
+messageHandler({ data: { id: 3, type: 'PRODUCT', name: '商品1' } });
+const { equivalents } = posted.shift();
+assert(equivalents.some(row => row[0] === '2'), '同じ除外条件の別商品を同等品候補に含める');
+assert(!equivalents.some(row => row[0] === '3' || row[0] === '4'), '除外条件が異なる商品や条件のない商品を同等品候補から外す');
+
 console.log('全農薬Workerの分離索引・検索検査に成功');

@@ -18,6 +18,23 @@ assert.equal(decimals.cost, 500.25);
 assert.equal(decimals.ratePercent, 3.25);
 assert.equal(decimals.sellingPrice, 518);
 
+for (const [cost, rate, expected] of [
+  ['700', '30', 1000],
+  ['350.00', '30.0', 500],
+  ['0.01', '99.99', 100],
+  ['67.75', '32.25', 100]
+]) {
+  const result = MarkupCalc.calculate(cost, rate);
+  assert.equal(result.sellingPrice, expected, `${cost}円、${rate}%の端数なしの販売価格`);
+  assert.equal(result.rawPrice, expected);
+  assert.equal(result.rounded, false);
+}
+assert.equal(MarkupCalc.calculate('700.01', '30').sellingPrice, 1001);
+assert.equal(MarkupCalc.calculate('699.99', '30').sellingPrice, 1000);
+assert.equal(MarkupCalc.calculate('700.01', '30').rounded, true);
+assert.equal(MarkupCalc.calculate('999999999999.99', '99.98').sellingPrice, 4999999999999950);
+assert.equal(MarkupCalc.calculate('999999999999.99', '99.99').status, 'invalid');
+
 assert.equal(MarkupCalc.calculate('1000', '25').sellingPrice, 1334);
 assert.equal(MarkupCalc.calculate('1000.', '25.').sellingPrice, 1334, '小数部未入力は0扱い');
 assert.equal(MarkupCalc.calculate('500', '0').sellingPrice, 500);

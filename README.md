@@ -73,6 +73,14 @@ npm run check
 
 版番号の一致、共通・ツール別キャッシュ対象、トップ画面のツール登録、HTML内の相対参照、JAN共通処理、JANリスト保存処理、木材カット計算、値入率計算、農薬データ処理を確認します。
 
+画面操作の回帰テストにはPlaywrightとChromiumを使います。テスト中だけローカルサーバーを起動し、オフライン時の一覧への移動、JANメモの複数タブ、価格表示、木材カット線のドラッグ、農薬の同等品判定を確認します。
+
+```bash
+npm install --no-save playwright
+npx playwright install chromium
+npm run test:browser
+```
+
 ## 保守時の注意
 
 - 公開ファイルを変更した場合は、`version.json`と`service-worker.js`の版番号を同時に更新してください（`bump-version.mjs`を使用）。

@@ -7,6 +7,7 @@
     "check:structure": "node scripts/check-static-app.mjs",
     "test:jan": "node scripts/test-jan-code.mjs",
     "test:markup": "node scripts/test-markup-calc.mjs",
+    "test:browser": "node scripts/test-browser.mjs",
     "test:pesticide-worker": "node scripts/test-pesticide-worker.mjs",
     "screenshots": "node scripts/capture-manual-screenshots.mjs"
   },

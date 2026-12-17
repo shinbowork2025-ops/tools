@@ -16,7 +16,7 @@ function addTo(map, key, row) {
 }
 
 function signature(row) {
-  return [row[2], baseCrop(row[5]), row[6], row[7], row[8], row[9], row[10], row[11], row[12], row[13]].join('\u001f');
+  return [row[2], row[5], row[6], row[7], row[8], row[9], row[10], row[11], row[12], row[13]].join('\u001f');
 }
 
 for (const row of DATA) {
